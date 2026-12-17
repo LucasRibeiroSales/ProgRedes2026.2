@@ -1,0 +1,6 @@
+[
+  {"nome": "web-teste", "tipo": "http", "host": "127.0.0.1", "porta": 8080, "caminho": "/"},
+  {"nome": "api-netsonda", "tipo": "tcp", "host": "127.0.0.1", "porta": 8000},
+  {"nome": "dns-sistema", "tipo": "dns", "host": "localhost"},
+  {"nome": "ssh-local", "tipo": "tcp", "host": "127.0.0.1", "porta": 22}
+]

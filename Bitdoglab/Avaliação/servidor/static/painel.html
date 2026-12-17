@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetSonda · painel</title>
+<style>
+  :root { --bg:#0f1419; --card:#182029; --txt:#e6edf3; --mut:#8b98a5; --ok:#2ea043; --falha:#da3633; --unk:#6e7681; --borda:#2a3540; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--borda); }
+  header h1 { font-size:18px; margin:0; }
+  #conexao { margin-left:auto; font-size:12px; color:var(--mut); }
+  main { padding:18px 22px; display:grid; gap:18px; grid-template-columns: 2fr 1fr; }
+  section { background:var(--card); border:1px solid var(--borda); border-radius:8px; padding:14px; }
+  section.largo { grid-column: 1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--borda); vertical-align:middle; }
+  th { color:var(--mut); font-weight:500; font-size:12px; }
+  .bola { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+  .ok { background:var(--ok); } .falha { background:var(--falha); } .desconhecido { background:var(--unk); }
+  .num { font-variant-numeric: tabular-nums; text-align:right; }
+  .mut { color:var(--mut); font-size:12px; }
+  #eventos { list-style:none; margin:0; padding:0; max-height:320px; overflow:auto; }
+  #eventos li { padding:6px 0; border-bottom:1px solid var(--borda); }
+  svg.spark { width:160px; height:28px; display:block; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>NetSonda</h1><span class="mut">monitoramento distribuído com BitDogLab</span>
+  <span id="conexao">conectando…</span>
+</header>
+<main>
+  <section>
+    <h2>Estado atual</h2>
+    <table>
+      <thead><tr><th>Alvo</th><th>Sonda</th><th>Destino</th><th class="num">Latência</th><th>Últimas 24 h</th><th>Detalhe</th></tr></thead>
+      <tbody id="status"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Eventos ao vivo</h2>
+    <ul id="eventos"></ul>
+  </section>
+  <section class="largo">
+    <h2>Incidentes recentes</h2>
+    <table>
+      <thead><tr><th>Alvo</th><th>Sonda</th><th>Início</th><th>Fim</th><th class="num">Duração</th><th>Detalhe</th></tr></thead>
+      <tbody id="incidentes"></tbody>
+    </table>
+  </section>
+  <section class="largo">
+    <h2>Disponibilidade (7 dias)</h2>
+    <table>
+      <thead><tr><th>Alvo</th><th>Sonda</th><th class="num">Disponível</th><th class="num">Tempo fora</th><th class="num">Quedas</th><th class="num">Latência média</th></tr></thead>
+      <tbody id="disp"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hhmm = (iso) => iso ? new Date(iso).toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"}) : "—";
+const dur = (s) => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s/60)} min` : `${(s/3600).toFixed(1)} h`;
+let series = {};
+
+function spark(nome, sonda) {
+  const s = series[sonda + "/" + nome];
+  if (!s || s.length < 2) return '<span class="mut">—</span>';
+  const vals = s.map(p => p[1]).filter(v => v != null);
+  const max = Math.max(...vals, 1), w = 160, h = 28, n = s.length;
+  let d = "", falhas = "";
+  s.forEach((p, i) => {
+    const x = (i / (n - 1)) * w;
+    if (p[1] == null) { falhas += `<line x1="${x}" x2="${x}" y1="0" y2="${h}" stroke="#da3633" stroke-width="1"/>`; return; }
+    const y = h - 2 - (p[1] / max) * (h - 4);
+    d += (d ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1);
+  });
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}">${falhas}<path d="${d}" fill="none" stroke="#58a6ff" stroke-width="1.5"/></svg>`;
+}
+
+function desenharStatus(alvos) {
+  $("status").innerHTML = alvos.map(a => {
+    const estado = a.sonda_online ? a.estado : "desconhecido";
+    const destino = a.porta ? `${a.host}:${a.porta}` : a.host;
+    return `<tr>
+      <td><span class="bola ${estado}"></span>${esc(a.nome)} <span class="mut">${a.tipo}</span></td>
+      <td>${esc(a.sonda)}${a.sonda_online ? "" : ' <span class="mut">(sem contato)</span>'}</td>
+      <td class="mut">${esc(destino)}${a.extra ? " · " + esc(a.extra) : ""}</td>
+      <td class="num">${a.latencia_ms != null && a.estado === "ok" ? a.latencia_ms.toFixed(1) + " ms" : "—"}</td>
+      <td>${spark(a.nome, a.sonda)}</td>
+      <td class="mut">${a.fora_desde ? "fora desde " + hhmm(a.fora_desde) + " · " : ""}${esc(a.detalhe)}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="mut">nenhuma sonda conectada ainda</td></tr>';
+}
+
+async function carregarTabelas() {
+  const [inc, disp, lat] = await Promise.all([
+    fetch("/api/incidentes?limite=15").then(r => r.json()),
+    fetch("/api/disponibilidade?dias=7").then(r => r.json()),
+    fetch("/api/latencias?horas=24&pontos=80").then(r => r.json()),
+  ]);
+  series = {};
+  lat.series.forEach(s => series[s.sonda + "/" + s.alvo] = s.pontos);
+  $("incidentes").innerHTML = inc.incidentes.map(i => `<tr>
+      <td><span class="bola ${i.aberto ? "falha" : "ok"}"></span>${esc(i.alvo)} <span class="mut">${esc(i.destino)}</span></td>
+      <td>${esc(i.sonda)}</td><td>${hhmm(i.inicio)}</td><td>${i.aberto ? "<b>em aberto</b>" : hhmm(i.fim)}</td>
+      <td class="num">${dur(i.duracao_s)}</td><td class="mut">${esc(i.detalhe)}</td></tr>`).join("")
+    || '<tr><td colspan="6" class="mut">nenhum incidente registrado</td></tr>';
+  $("disp").innerHTML = disp.alvos.map(a => `<tr><td>${esc(a.alvo)}</td><td>${esc(a.sonda)}</td>
+      <td class="num">${a.disponibilidade_pct != null ? a.disponibilidade_pct.toFixed(2) + " %" : "—"}</td>
+      <td class="num">${dur(a.tempo_fora_s)}</td><td class="num">${a.quedas}</td>
+      <td class="num">${a.latencia_media_ms != null ? a.latencia_media_ms + " ms" : "—"}</td></tr>`).join("");
+}
+
+function adicionarEvento(e) {
+  const li = document.createElement("li");
+  li.innerHTML = `<span class="mut">${hhmm(e.ts)}</span><br>${esc(e.mensagem)}`;
+  $("eventos").prepend(li);
+}
+
+function conectar() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => { $("conexao").textContent = "● ao vivo (WebSocket)"; carregarTabelas(); };
+  ws.onclose = () => { $("conexao").textContent = "○ reconectando…"; setTimeout(conectar, 3000); };
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.tipo === "status") desenharStatus(msg.alvos);
+    if (msg.tipo === "evento") { adicionarEvento(msg.evento); carregarTabelas(); }
+  };
+}
+
+fetch("/api/eventos").then(r => r.json()).then(r =>
+  fetch("/api/eventos?desde=" + Math.max(0, r.ultimo_id - 15)).then(r => r.json())
+).then(r => r.eventos.forEach(adicionarEvento));
+setInterval(carregarTabelas, 30000);
+conectar();
+</script>
+</body>
+</html>
