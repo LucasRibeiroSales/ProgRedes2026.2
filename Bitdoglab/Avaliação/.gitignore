@@ -1,0 +1,8 @@
+.env
+firmware/config.py
+dados/
+relatorios/
+logs/
+__pycache__/
+*.pyc
+.venv/
